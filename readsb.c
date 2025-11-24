@@ -1246,7 +1246,7 @@ static void writeTraces(int64_t mono) {
                     // Get iowait percentage
                     double iowait_pct = get_cpu_iowait_percent();
 
-                    fprintf(stderr, "trace_write_slow: wall=%.1fs cpu_threads=%d files=%d bytes=%lldMB->%lldMB",
+                    fprintf(stderr, "trace_write_slow: wall=%.1fs cpu_threads=%d files=%d bytes(uncompressed->compressed)=%lldMB->%lldMB",
                             elapsed / 1000.0,
                             Modes.tracePoolSize,
                             io_files,
