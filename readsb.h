@@ -697,6 +697,9 @@ struct _Modes
     atomic_int recentTraceWrites;
     atomic_int fullTraceWrites;
     atomic_int permTraceWrites;
+    atomic_llong traceWriteBytes;       // uncompressed bytes written
+    atomic_llong traceWriteBytesGz;     // compressed bytes written
+    atomic_int traceWriteFiles;         // number of files written
     struct net_service apiService;
     struct apiCon **apiListeners;
 

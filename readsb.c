@@ -1137,6 +1137,39 @@ static void traceWriteTask(void *arg, threadpool_threadbuffers_t *buffer_group) 
     }
 }
 
+// Read CPU iowait percentage from /proc/stat
+// Returns -1 on error, or iowait percentage (0-100)
+static double get_cpu_iowait_percent(void) {
+    static unsigned long long prev_total = 0;
+    static unsigned long long prev_iowait = 0;
+
+    FILE *fp = fopen("/proc/stat", "r");
+    if (!fp) {
+        return -1.0;
+    }
+
+    unsigned long long user, nice, system, idle, iowait, irq, softirq, steal;
+    if (fscanf(fp, "cpu %llu %llu %llu %llu %llu %llu %llu %llu",
+               &user, &nice, &system, &idle, &iowait, &irq, &softirq, &steal) != 8) {
+        fclose(fp);
+        return -1.0;
+    }
+    fclose(fp);
+
+    unsigned long long total = user + nice + system + idle + iowait + irq + softirq + steal;
+    unsigned long long delta_total = total - prev_total;
+    unsigned long long delta_iowait = iowait - prev_iowait;
+
+    double iowait_percent = -1.0;
+    if (delta_total > 0) {
+        iowait_percent = (100.0 * delta_iowait) / delta_total;
+    }
+
+    prev_total = total;
+    prev_iowait = iowait;
+
+    return iowait_percent;
+}
 
 static void writeTraces(int64_t mono) {
     static int lastRunFinished;
@@ -1191,6 +1224,11 @@ static void writeTraces(int64_t mono) {
                     Modes.writeTracesActualDuration = elapsed;
                 }
 
+                // Get I/O metrics (snapshot and reset for next iteration)
+                long long io_bytes = atomic_exchange(&Modes.traceWriteBytes, 0);
+                long long io_bytes_gz = atomic_exchange(&Modes.traceWriteBytesGz, 0);
+                int io_files = atomic_exchange(&Modes.traceWriteFiles, 0);
+
                 if (Modes.triggerPastDayTraceWrite) {
                     // deactivate after one sweep
                     Modes.triggerPastDayTraceWrite = 0;
@@ -1205,9 +1243,28 @@ static void writeTraces(int64_t mono) {
                 }
 
                 if (elapsed > 30 * SECONDS && getUptime() > 10 * MINUTES) {
-                    fprintf(stderr, "trace writing iteration took %.1f seconds (roughly %.0f minutes), live traces will lag behind (historic traces are fine), "
-                            "consider alloting more CPU cores or increasing json-trace-interval!\n",
-                            elapsed / 1000.0, elapsed / (double) MINUTES);
+                    // Get iowait percentage
+                    double iowait_pct = get_cpu_iowait_percent();
+
+                    fprintf(stderr, "trace_write_slow: wall=%.1fs cpu_threads=%d files=%d bytes=%lldMB->%lldMB",
+                            elapsed / 1000.0,
+                            Modes.tracePoolSize,
+                            io_files,
+                            io_bytes / (1024 * 1024),
+                            io_bytes_gz / (1024 * 1024));
+
+                    if (iowait_pct >= 0) {
+                        fprintf(stderr, " iowait=%.1f%%", iowait_pct);
+                    }
+
+                    // Provide hint based on iowait
+                    if (iowait_pct > 15.0) {
+                        fprintf(stderr, " (I/O bound)");
+                    } else if (iowait_pct >= 0 && iowait_pct < 5.0) {
+                        fprintf(stderr, " (CPU bound)");
+                    }
+
+                    fprintf(stderr, "\n");
                 }
 
                 lastCompletion = mono;

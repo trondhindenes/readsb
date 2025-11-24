@@ -2019,6 +2019,7 @@ static inline __attribute__((always_inline)) struct char_buffer writeJsonTo (con
     int fd;
     int len = cb.len;
     char *content = cb.buffer;
+    int track_io = 0; // set to 1 for trace files
 
     if (dir) {
         snprintf(pathbuf, PATH_MAX, "%s/%s", dir, file);
@@ -2026,6 +2027,11 @@ static inline __attribute__((always_inline)) struct char_buffer writeJsonTo (con
         snprintf(pathbuf, PATH_MAX, "%s", file);
     }
     snprintf(tmppath, PATH_MAX, "%s.readsb_tmp", pathbuf);
+
+    // Track I/O for trace files (contains "trace_" in filename)
+    if (strstr(file, "trace_") != NULL) {
+        track_io = 1;
+    }
 
     int firstOpenFail = 1;
 open:
@@ -2080,6 +2086,22 @@ open:
         fprintf(stderr, "writeJsonTo rename(): %s -> %s", tmppath, pathbuf);
         perror("");
         goto error_2;
+    }
+
+    // Track I/O metrics for trace files
+    if (track_io) {
+        atomic_fetch_add(&Modes.traceWriteFiles, 1);
+        atomic_fetch_add(&Modes.traceWriteBytes, (long long)len);
+
+        // Get compressed file size if gzipped
+        if (gzip) {
+            struct stat st;
+            if (stat(pathbuf, &st) == 0) {
+                atomic_fetch_add(&Modes.traceWriteBytesGz, (long long)st.st_size);
+            }
+        } else {
+            atomic_fetch_add(&Modes.traceWriteBytesGz, (long long)len);
+        }
     }
 
     goto out;
